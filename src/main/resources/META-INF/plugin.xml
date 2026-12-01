@@ -63,6 +63,7 @@
       <h3>1.6.1</h3>
       <ul>
         <li><b>JetBrains 2026.3+ compatibility</b>: widened <code>until-build</code> from <code>262.*</code> to <code>272.*</code> so the plugin stays enabled on 2026.3 (build 263) and upcoming releases through 2027.2 (Fixes #15).</li>
+        <li><b>Removed deprecated API usage</b>: replaced deprecated <code>FileEditorManager.openTextEditor(...)</code> calls with <code>OpenFileDescriptor.navigate(true)</code> + <code>FileEditorManager.setSelectedEditor(..., "text-editor")</code>, keeping out-of-project <code>.md</code> artifacts in the plain text editor without deprecation warnings.</li>
       </ul>
       <h3>1.6.0</h3>
       <ul>

@@ -65,7 +65,7 @@ tasks {
 
     patchPluginXml {
         sinceBuild.set("232")
-        untilBuild.set("262.*")
+        untilBuild.set("272.*")
         // Description and change-notes live in plugin.xml so they ship versioned with the source.
     }
 

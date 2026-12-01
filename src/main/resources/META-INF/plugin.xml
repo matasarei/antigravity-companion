@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>dev.matasar.antigravity-companion</id>
     <name>Antigravity CLI Companion</name>
-    <version>1.6.0</version>
+    <version>1.6.1</version>
 
     <vendor email="matasar.ei@gmail.com" url="https://github.com/matasarei/antigravity-companion">Yevhen Matasar</vendor>
 
@@ -60,6 +60,11 @@
     ]]></description>
 
     <change-notes><![CDATA[
+      <h3>1.6.1</h3>
+      <ul>
+        <li><b>JetBrains 2026.3+ compatibility</b>: widened <code>until-build</code> from <code>262.*</code> to <code>272.*</code> so the plugin stays enabled on 2026.3 (build 263) and upcoming releases through 2027.2 (Fixes #15).</li>
+        <li><b>Removed deprecated API usage</b>: replaced deprecated <code>FileEditorManager.openTextEditor(...)</code> calls with <code>OpenFileDescriptor.navigate(true)</code> + <code>FileEditorManager.setSelectedEditor(..., "text-editor")</code>, keeping out-of-project <code>.md</code> artifacts in the plain text editor without deprecation warnings.</li>
+      </ul>
       <h3>1.6.0</h3>
       <ul>
         <li><b>New setting: <em>Auto-approve tool calls (skip permission prompts)</em></b> &mdash; <b>off by default</b>. <code>agy</code> ships with its <code>request-review</code> tool-permission mode as the default, which is why it stops to ask before running each command. Ticking this box launches it with <code>--dangerously-skip-permissions</code> instead, so a session runs uninterrupted. It is a launch argument, not a config edit: only sessions started from this IDE are affected, an <code>agy</code> you run in a plain terminal is unchanged, and the plugin still writes nothing to <code>~/.gemini/antigravity-cli/settings.json</code> &mdash; <code>agy</code> rewrites that file itself, so editing it from the IDE would risk clobbering a hand-curated allowlist. Two things still prompt regardless: admin escalation, and access outside the workspace root (governed by <code>agy</code>'s own <code>allowNonWorkspaceAccess</code>). Applies to the next session you open; tabs already running keep the mode they started with.</li>
@@ -120,7 +125,7 @@
       </ul>
     ]]></change-notes>
 
-    <idea-version since-build="232" until-build="262.*"/>
+    <idea-version since-build="232" until-build="272.*"/>
 
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.lang</depends>

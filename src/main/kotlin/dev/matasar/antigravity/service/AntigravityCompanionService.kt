@@ -266,9 +266,12 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
 
     private suspend fun injectAfterStartup(formattedSelection: String) {
         val deadlineMs = System.currentTimeMillis() + COLD_START_TIMEOUT_MS
+        var lastScreen: String? = null
+        var stablePolls = 0
         while (!project.isDisposed && System.currentTimeMillis() < deadlineMs) {
             delay(COLD_START_POLL_MS)
-            var readyWidget: TerminalWidget? = null
+            var currentScreen: String? = null
+            var candidateWidget: TerminalWidget? = null
             ApplicationManager.getApplication().invokeAndWait {
                 if (project.isDisposed) return@invokeAndWait
                 val (_, content) = findAntigravityTab() ?: return@invokeAndWait
@@ -277,13 +280,33 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
                 if (!connector.isConnected) return@invokeAndWait
                 val jedi = JBTerminalWidget.asJediTermWidget(widget) ?: return@invokeAndWait
                 val buffer = jedi.terminalTextBuffer
-                if (buffer.isUsingAlternateBuffer && buffer.screenLines.isNotBlank()) {
-                    readyWidget = widget
+                if (buffer.isUsingAlternateBuffer) {
+                    val screen = buffer.screenLines
+                    if (screen.isNotBlank()) {
+                        currentScreen = screen
+                        candidateWidget = widget
+                    }
                 }
             }
-            val widget = readyWidget ?: continue
-            // Give agy's TUI a brief moment after entering alternate buffer to finish enabling
-            // bracketed-paste input mode before writing the payload.
+            val screen = currentScreen
+            val widget = candidateWidget
+            if (screen == null || widget == null) {
+                lastScreen = null
+                stablePolls = 0
+                continue
+            }
+            if (screen == lastScreen) {
+                stablePolls++
+            } else {
+                lastScreen = screen
+                stablePolls = 0
+            }
+            val hasPromptHint = screen.contains("for shortcuts")
+            val isStable = (hasPromptHint && stablePolls >= 2) || stablePolls >= 6
+            if (!isStable) continue
+
+            // Give agy's TUI a brief moment after screen output stabilizes to ensure its input
+            // loop is ready for bracketed paste.
             delay(COLD_START_SETTLE_MS)
             val connector = widget.ttyConnector
             if (connector == null || !connector.isConnected) {
@@ -293,6 +316,7 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
                 )
                 return
             }
+            log.info("Injecting selection after cold start (stablePolls=$stablePolls, hasPromptHint=$hasPromptHint)")
             writeBracketedPaste(connector, formattedSelection)
             return
         }
@@ -1415,8 +1439,8 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         private const val BRACKETED_PASTE_START: String = "\u001B[200~"
         private const val BRACKETED_PASTE_END: String = "\u001B[201~"
         private const val COLD_START_POLL_MS: Long = 150L
-        private const val COLD_START_SETTLE_MS: Long = 300L
-        private const val COLD_START_TIMEOUT_MS: Long = 15_000L
+        private const val COLD_START_SETTLE_MS: Long = 400L
+        private const val COLD_START_TIMEOUT_MS: Long = 20_000L
 
         /**
          * Sent as the `instructions` field on the MCP `initialize` response. Clients SHOULD

@@ -413,12 +413,16 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         }
 
     private fun fallbackToClipboard(text: String, reason: String) {
-        CopyPasteManager.getInstance().setContents(StringSelection(text))
-        notify(
-            title = "Antigravity CLI Companion",
-            body = reason,
-            type = NotificationType.WARNING,
-        )
+        ApplicationManager.getApplication().invokeLater {
+            if (!project.isDisposed) {
+                CopyPasteManager.getInstance().setContents(StringSelection(text))
+                notify(
+                    title = "Antigravity CLI Companion",
+                    body = reason,
+                    type = NotificationType.WARNING,
+                )
+            }
+        }
     }
 
     private fun findAntigravityTab(): Pair<ToolWindow, Content>? {

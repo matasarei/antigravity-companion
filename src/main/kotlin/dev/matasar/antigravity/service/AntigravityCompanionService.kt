@@ -31,6 +31,7 @@ import org.jetbrains.plugins.terminal.TerminalToolWindowManager
 import dev.matasar.antigravity.settings.AntigravitySettings
 import dev.matasar.antigravity.terminal.TerminfoCompat
 import dev.matasar.antigravity.settings.AntigravitySettingsConfigurable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -323,6 +324,7 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
             log.info("Injecting selection after MCP connection")
             writeBracketedPaste(tty, formattedSelection)
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             log.warn("Cold-start selection injection failed", t)
             if (!project.isDisposed) {
                 fallbackToClipboard(

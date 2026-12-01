@@ -17,11 +17,14 @@ import com.intellij.openapi.editor.impl.DocumentMarkupModel
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.content.Content
 import dev.matasar.antigravity.bridge.StdioBridge
 import org.jetbrains.plugins.terminal.TerminalTabState
 import org.jetbrains.plugins.terminal.TerminalToolWindowManager
@@ -45,6 +48,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.awt.datatransfer.StringSelection
 import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
@@ -128,11 +132,11 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
 
     // ---------------------------------------------------------------- Public API
 
-    fun triggerNewTerminalSession() {
+    fun triggerNewTerminalSession(): Boolean {
         val now = System.currentTimeMillis()
         if (now - lastSpawnTime < 1000) {
             log.info("Suppressed duplicate terminal spawn")
-            return
+            return false
         }
         lastSpawnTime = now
 
@@ -144,14 +148,14 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
                 body = "$detail See idea.log and reopen the project to retry.",
                 type = NotificationType.ERROR,
             )
-            return
+            return false
         }
 
         val agyPath = AntigravitySettings.getInstance().resolvedAgyPath()
         log.info("triggerNewTerminalSession: resolved agy path = '$agyPath'")
         if (agyPath.isBlank()) {
             notifyMissingAgy()
-            return
+            return false
         }
 
         val reuseTab = !AntigravitySettings.getInstance().alwaysOpenNewTab
@@ -183,6 +187,151 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
                 notifySpawnFailure(e)
             }
         }
+        return true
+    }
+
+    /**
+     * Formats the active selection in [editor] as `path:start-end` followed by a fenced code
+     * block, or returns `null` when nothing is selected.
+     */
+    fun formatSelection(editor: Editor): String? {
+        val sel = editor.selectionModel
+        if (!sel.hasSelection()) return null
+        val selectedText = sel.selectedText ?: return null
+        if (selectedText.isEmpty()) return null
+
+        val doc = editor.document
+        val file = FileDocumentManager.getInstance().getFile(doc)
+        val displayPath = formatDisplayPath(file?.path)
+        val startLine = doc.getLineNumber(sel.selectionStart) + 1
+        val endOffset = if (sel.selectionEnd > sel.selectionStart &&
+            doc.charsSequence[sel.selectionEnd - 1] == '\n'
+        ) {
+            sel.selectionEnd - 1
+        } else {
+            sel.selectionEnd
+        }
+        val endLine = doc.getLineNumber(endOffset) + 1
+        val lineRef = if (startLine == endLine) "$startLine" else "$startLine-$endLine"
+        val lang = file?.extension?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val fence = "`".repeat(maxOf(3, longestBacktickRun(selectedText) + 1))
+
+        return buildString {
+            appendLine("$displayPath:$lineRef")
+            appendLine("$fence$lang")
+            append(selectedText)
+            if (!selectedText.endsWith("\n")) appendLine()
+            append(fence)
+        }
+    }
+
+    /**
+     * Injects [formattedSelection] into the open Antigravity terminal tab via ANSI bracketed
+     * paste without pressing Enter. If no tab is open yet, opens one, copies the payload to the
+     * clipboard, and notifies the user to paste once `agy` is ready.
+     */
+    fun sendSelectionToChat(formattedSelection: String) {
+        val tab = findAntigravityTab()
+        if (tab == null) {
+            CopyPasteManager.getInstance().setContents(StringSelection(formattedSelection))
+            if (triggerNewTerminalSession()) {
+                notify(
+                    title = "Opened Antigravity CLI",
+                    body = "Selection copied to clipboard — paste once agy is ready.",
+                    type = NotificationType.INFORMATION,
+                )
+            }
+            return
+        }
+
+        val (toolWindow, content) = tab
+        toolWindow.activate(null, true)
+        toolWindow.contentManager.setSelectedContent(content, true)
+
+        val widget = TerminalToolWindowManager.findWidgetByContent(content)
+        val connector = widget?.ttyConnector
+        if (connector == null) {
+            fallbackToClipboard(
+                formattedSelection,
+                "Antigravity terminal is not ready — selection copied to clipboard.",
+            )
+            return
+        }
+
+        val payload = wrapBracketedPaste(formattedSelection)
+        scope.launch {
+            try {
+                if (!connector.isConnected) {
+                    fallbackToClipboard(
+                        formattedSelection,
+                        "Antigravity terminal is disconnected — selection copied to clipboard.",
+                    )
+                    return@launch
+                }
+                connector.write(payload)
+            } catch (e: IOException) {
+                log.warn("Failed to write selection to Antigravity terminal", e)
+                fallbackToClipboard(
+                    formattedSelection,
+                    "Could not write to Antigravity terminal — selection copied to clipboard.",
+                )
+            }
+        }
+    }
+
+    private fun formatDisplayPath(absolutePath: String?): String {
+        if (absolutePath == null) return "(unsaved buffer)"
+        val base = project.basePath?.trimEnd('/', '\\') ?: return absolutePath
+        val prefixSlash = "$base/"
+        val prefixBackslash = "$base\\"
+        return when {
+            absolutePath.startsWith(prefixSlash) ->
+                absolutePath.removePrefix(prefixSlash).replace('\\', '/')
+            absolutePath.startsWith(prefixBackslash) ->
+                absolutePath.removePrefix(prefixBackslash).replace('\\', '/')
+            else -> absolutePath
+        }
+    }
+
+    private fun longestBacktickRun(text: String): Int {
+        var maxRun = 0
+        var current = 0
+        for (ch in text) {
+            if (ch == '`') {
+                current++
+                if (current > maxRun) maxRun = current
+            } else {
+                current = 0
+            }
+        }
+        return maxRun
+    }
+
+    private fun wrapBracketedPaste(text: String): String {
+        val sanitized = text
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace(BRACKETED_PASTE_START, "")
+            .replace(BRACKETED_PASTE_END, "")
+        return "$BRACKETED_PASTE_START$sanitized$BRACKETED_PASTE_END"
+    }
+
+    private fun fallbackToClipboard(text: String, reason: String) {
+        CopyPasteManager.getInstance().setContents(StringSelection(text))
+        notify(
+            title = "Antigravity CLI Companion",
+            body = reason,
+            type = NotificationType.WARNING,
+        )
+    }
+
+    private fun findAntigravityTab(): Pair<ToolWindow, Content>? {
+        val toolWindow = ToolWindowManager.getInstance(project)
+            .getToolWindow(TERMINAL_TOOL_WINDOW_ID) ?: return null
+        val content = toolWindow.contentManager.contents.firstOrNull {
+            it.displayName == ANTIGRAVITY_TAB_NAME
+        } ?: return null
+        return toolWindow to content
     }
 
     /**
@@ -194,11 +343,7 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
      * case rare enough not to inspect process state here.
      */
     private fun focusExistingAntigravityTab(): Boolean {
-        val toolWindow = ToolWindowManager.getInstance(project)
-            .getToolWindow(TERMINAL_TOOL_WINDOW_ID) ?: return false
-        val content = toolWindow.contentManager.contents.firstOrNull {
-            it.displayName == ANTIGRAVITY_TAB_NAME
-        } ?: return false
+        val (toolWindow, content) = findAntigravityTab() ?: return false
         toolWindow.activate(null, true)
         toolWindow.contentManager.setSelectedContent(content, true)
         return true
@@ -1217,6 +1362,8 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         private const val ANTIGRAVITY_TAB_NAME: String = "Antigravity"
         // ID of the bundled terminal tool window; stable across IDE versions.
         private const val TERMINAL_TOOL_WINDOW_ID: String = "Terminal"
+        private const val BRACKETED_PASTE_START: String = "\u001B[200~"
+        private const val BRACKETED_PASTE_END: String = "\u001B[201~"
 
         /**
          * Sent as the `instructions` field on the MCP `initialize` response. Clients SHOULD

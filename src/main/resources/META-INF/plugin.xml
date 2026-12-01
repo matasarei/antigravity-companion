@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>dev.matasar.antigravity-companion</id>
     <name>Antigravity CLI Companion</name>
-    <version>1.6.1</version>
+    <version>1.7.0</version>
 
     <vendor email="matasar.ei@gmail.com" url="https://github.com/matasarei/antigravity-companion">Yevhen Matasar</vendor>
 
@@ -32,7 +32,9 @@
         <code>agy</code> in an IDE-embedded terminal pre-wired to the running project.
         By default the button focuses the existing <em>Antigravity</em> terminal tab if
         one is open; enable <em>Always open a new tab</em> in settings to spawn a fresh
-        session on every click.
+        session on every click. To send a code snippet directly into the prompt without
+        submitting it, select text in any editor, right-click, and choose
+        <em>Add Selection to Antigravity CLI</em>.
       </p>
       <h3>Exposed MCP tools</h3>
       <ul>
@@ -60,6 +62,11 @@
     ]]></description>
 
     <change-notes><![CDATA[
+      <h3>1.7.0</h3>
+      <ul>
+        <li><b>New action: <em>Add Selection to Antigravity CLI</em></b> (Fixes #16): select code in any editor, right-click, and choose <em>Add Selection to Antigravity CLI</em> (or bind a shortcut via <strong>Settings &rarr; Keymap</strong>) to paste <code>relative/path:start-end</code> and a fenced code block directly into the <code>agy</code> prompt without submitting.</li>
+        <li><b>Warm &amp; cold-start handling</b>: when an <em>Antigravity</em> terminal tab is already open, focuses it and injects via ANSI bracketed paste; when closed, opens a new tab, waits for the MCP handshake to complete, and then injects the snippet. Dynamic backtick fencing handles selections containing triple backticks, C0/C1 control characters are stripped to prevent bracketed-paste breakout, and any failure or timeout falls back to the clipboard with a warning notification.</li>
+      </ul>
       <h3>1.6.1</h3>
       <ul>
         <li><b>JetBrains 2026.3+ compatibility</b>: widened <code>until-build</code> from <code>262.*</code> to <code>272.*</code> so the plugin stays enabled on 2026.3 (build 263) and upcoming releases through 2027.2 (Fixes #15).</li>
@@ -161,6 +168,14 @@
             description="Open the Antigravity CLI in an IDE-embedded terminal"
             icon="/icons/antigravity.svg">
             <add-to-group group-id="MainToolbarRight" anchor="last"/>
+        </action>
+        <action
+            id="dev.matasar.antigravity.AddSelectionToChatAction"
+            class="dev.matasar.antigravity.action.AddSelectionToChatAction"
+            text="Add Selection to Antigravity CLI"
+            description="Paste the selected code into the Antigravity CLI prompt"
+            icon="/icons/antigravity.svg">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
     </actions>
 </idea-plugin>

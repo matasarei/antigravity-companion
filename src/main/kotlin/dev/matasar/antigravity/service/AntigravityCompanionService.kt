@@ -428,9 +428,10 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
     private fun findAntigravityTab(): Pair<ToolWindow, Content>? {
         val toolWindow = ToolWindowManager.getInstance(project)
             .getToolWindow(TERMINAL_TOOL_WINDOW_ID) ?: return null
-        val content = toolWindow.contentManager.contents.firstOrNull {
-            it.displayName == ANTIGRAVITY_TAB_NAME
-        } ?: return null
+        val cm = toolWindow.contentManager
+        val content = cm.selectedContent?.takeIf { it.displayName == ANTIGRAVITY_TAB_NAME }
+            ?: cm.contents.firstOrNull { it.displayName == ANTIGRAVITY_TAB_NAME }
+            ?: return null
         return toolWindow to content
     }
 

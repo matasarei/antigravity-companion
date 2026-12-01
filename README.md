@@ -105,6 +105,11 @@ projects close.
    **Open Antigravity CLI** from *Find Action* (`⇧⌘A` / `Ctrl+Shift+A`).
 3. A terminal tab opens with `agy` running. Ask it about your code — when it
    needs context it will call the plugin's MCP tools transparently.
+4. *(Optional)* Select code in any editor, right-click, and choose **Add
+   Selection to Antigravity CLI** (or bind a shortcut in **Settings → Keymap**)
+   to paste `relative/path:start-end` and a fenced code block straight into the
+   `agy` prompt without submitting. If no *Antigravity* tab is open yet, it
+   opens one first and injects the snippet once `agy` connects.
 
 A useful first prompt: *"What file am I looking at? Use ide\_get\_active\_editor."*
 

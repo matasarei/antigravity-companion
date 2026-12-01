@@ -307,13 +307,14 @@ class ArtifactsPanel(
             reloadAsync()
             return
         }
-        // Open the plain text editor explicitly rather than `openFile`, which picks the file's
-        // default editor provider. For `.md` artifacts that default is the Markdown editor whose
-        // JCEF preview pane renders a blank screen for files outside the project's content roots —
-        // and brain artifacts at `~/.gemini/antigravity-cli/brain/...` are always out-of-project.
-        // The MCP `ide_open_file` tool already uses `openTextEditor` for the same reason; mirror it
-        // here so double-click/Enter reliably shows the content (see GitHub issue #7).
-        FileEditorManager.getInstance(project).openTextEditor(OpenFileDescriptor(project, vf), true)
+        // Open the plain text editor explicitly rather than leaving the file on its default editor
+        // provider. For `.md` artifacts that default is the Markdown editor whose JCEF preview pane
+        // renders a blank screen for files outside the project's content roots — and brain artifacts
+        // at `~/.gemini/antigravity-cli/brain/...` are always out-of-project.
+        // The MCP `ide_open_file` tool does the same; mirror it here so double-click/Enter reliably
+        // shows the content (see GitHub issue #7).
+        OpenFileDescriptor(project, vf).navigate(true)
+        FileEditorManager.getInstance(project).setSelectedEditor(vf, "text-editor")
     }
 
     private fun openBrainFolder() {

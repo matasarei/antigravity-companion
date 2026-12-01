@@ -751,7 +751,8 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
                 (line?.minus(1))?.coerceAtLeast(0) ?: 0,
                 (column?.minus(1))?.coerceAtLeast(0) ?: 0,
             )
-            FileEditorManager.getInstance(project).openTextEditor(descriptor, true)
+            descriptor.navigate(true)
+            FileEditorManager.getInstance(project).setSelectedEditor(vf, "text-editor")
             result = "Opened $path${line?.let { " (line $it)" }.orEmpty()}"
         }
         return result

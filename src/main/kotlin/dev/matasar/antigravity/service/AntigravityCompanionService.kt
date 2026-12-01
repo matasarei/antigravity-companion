@@ -352,16 +352,16 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
 
     private fun formatDisplayPath(absolutePath: String?): String {
         if (absolutePath == null) return "(unsaved buffer)"
-        val base = project.basePath?.trimEnd('/', '\\') ?: return absolutePath
-        val prefixSlash = "$base/"
-        val prefixBackslash = "$base\\"
-        return when {
-            absolutePath.startsWith(prefixSlash) ->
-                absolutePath.removePrefix(prefixSlash).replace('\\', '/')
-            absolutePath.startsWith(prefixBackslash) ->
-                absolutePath.removePrefix(prefixBackslash).replace('\\', '/')
+        val base = project.basePath?.trimEnd('/', '\\')
+        val relative = when {
+            base == null -> absolutePath
+            absolutePath.startsWith("$base/") ->
+                absolutePath.removePrefix("$base/").replace('\\', '/')
+            absolutePath.startsWith("$base\\") ->
+                absolutePath.removePrefix("$base\\").replace('\\', '/')
             else -> absolutePath
         }
+        return stripControlChars(relative, allowNewlineAndTab = false)
     }
 
     private fun longestBacktickRun(text: String): Int {
@@ -379,13 +379,24 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
     }
 
     private fun wrapBracketedPaste(text: String): String {
-        val sanitized = text
+        val normalized = text
             .replace("\r\n", "\n")
             .replace("\r", "\n")
-            .replace(BRACKETED_PASTE_START, "")
-            .replace(BRACKETED_PASTE_END, "")
+        val sanitized = stripControlChars(normalized, allowNewlineAndTab = true)
         return "$BRACKETED_PASTE_START$sanitized$BRACKETED_PASTE_END"
     }
+
+    private fun stripControlChars(text: String, allowNewlineAndTab: Boolean): String =
+        buildString(text.length) {
+            for (ch in text) {
+                val code = ch.code
+                val isAllowedControl = allowNewlineAndTab && (ch == '\n' || ch == '\t')
+                val isControl = code in 0x00..0x1F || code == 0x7F || code in 0x80..0x9F
+                if (!isControl || isAllowedControl) {
+                    append(ch)
+                }
+            }
+        }
 
     private fun fallbackToClipboard(text: String, reason: String) {
         CopyPasteManager.getInstance().setContents(StringSelection(text))

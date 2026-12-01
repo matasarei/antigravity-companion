@@ -364,53 +364,8 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         }
     }
 
-    private fun formatDisplayPath(absolutePath: String?): String {
-        if (absolutePath == null) return "(unsaved buffer)"
-        val base = project.basePath?.trimEnd('/', '\\')
-        val relative = when {
-            base == null -> absolutePath
-            absolutePath.startsWith("$base/") ->
-                absolutePath.removePrefix("$base/").replace('\\', '/')
-            absolutePath.startsWith("$base\\") ->
-                absolutePath.removePrefix("$base\\").replace('\\', '/')
-            else -> absolutePath
-        }
-        return stripControlChars(relative, allowNewlineAndTab = false)
-    }
-
-    private fun longestBacktickRun(text: String): Int {
-        var maxRun = 0
-        var current = 0
-        for (ch in text) {
-            if (ch == '`') {
-                current++
-                if (current > maxRun) maxRun = current
-            } else {
-                current = 0
-            }
-        }
-        return maxRun
-    }
-
-    private fun wrapBracketedPaste(text: String): String {
-        val normalized = text
-            .replace("\r\n", "\n")
-            .replace("\r", "\n")
-        val sanitized = stripControlChars(normalized, allowNewlineAndTab = true)
-        return "$BRACKETED_PASTE_START$sanitized$BRACKETED_PASTE_END"
-    }
-
-    private fun stripControlChars(text: String, allowNewlineAndTab: Boolean): String =
-        buildString(text.length) {
-            for (ch in text) {
-                val code = ch.code
-                val isAllowedControl = allowNewlineAndTab && (ch == '\n' || ch == '\t')
-                val isControl = code in 0x00..0x1F || code == 0x7F || code in 0x80..0x9F
-                if (!isControl || isAllowedControl) {
-                    append(ch)
-                }
-            }
-        }
+    private fun formatDisplayPath(absolutePath: String?): String =
+        formatDisplayPath(absolutePath, project.basePath)
 
     private fun fallbackToClipboard(text: String, reason: String) {
         ApplicationManager.getApplication().invokeLater {
@@ -1470,6 +1425,54 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         private const val BRACKETED_PASTE_END: String = "\u001B[201~"
         private const val COLD_START_SETTLE_MS: Long = 1_000L
         private const val COLD_START_TIMEOUT_MS: Long = 20_000L
+
+        internal fun formatDisplayPath(absolutePath: String?, basePath: String?): String {
+            if (absolutePath == null) return "(unsaved buffer)"
+            val base = basePath?.trimEnd('/', '\\')
+            val relative = when {
+                base == null -> absolutePath
+                absolutePath.startsWith("$base/") ->
+                    absolutePath.removePrefix("$base/").replace('\\', '/')
+                absolutePath.startsWith("$base\\") ->
+                    absolutePath.removePrefix("$base\\").replace('\\', '/')
+                else -> absolutePath
+            }
+            return stripControlChars(relative, allowNewlineAndTab = false)
+        }
+
+        internal fun longestBacktickRun(text: String): Int {
+            var maxRun = 0
+            var current = 0
+            for (ch in text) {
+                if (ch == '`') {
+                    current++
+                    if (current > maxRun) maxRun = current
+                } else {
+                    current = 0
+                }
+            }
+            return maxRun
+        }
+
+        internal fun wrapBracketedPaste(text: String): String {
+            val normalized = text
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+            val sanitized = stripControlChars(normalized, allowNewlineAndTab = true)
+            return "$BRACKETED_PASTE_START$sanitized$BRACKETED_PASTE_END"
+        }
+
+        internal fun stripControlChars(text: String, allowNewlineAndTab: Boolean): String =
+            buildString(text.length) {
+                for (ch in text) {
+                    val code = ch.code
+                    val isAllowedControl = allowNewlineAndTab && (ch == '\n' || ch == '\t')
+                    val isControl = code in 0x00..0x1F || code == 0x7F || code in 0x80..0x9F
+                    if (!isControl || isAllowedControl) {
+                        append(ch)
+                    }
+                }
+            }
 
         /**
          * Sent as the `instructions` field on the MCP `initialize` response. Clients SHOULD

@@ -24,6 +24,8 @@ import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.terminal.JBTerminalWidget
+import com.intellij.terminal.ui.TerminalWidget
 import com.intellij.ui.content.Content
 import dev.matasar.antigravity.bridge.StdioBridge
 import org.jetbrains.plugins.terminal.TerminalTabState
@@ -35,6 +37,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -227,19 +230,19 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
 
     /**
      * Injects [formattedSelection] into the open Antigravity terminal tab via ANSI bracketed
-     * paste without pressing Enter. If no tab is open yet, opens one, copies the payload to the
-     * clipboard, and notifies the user to paste once `agy` is ready.
+     * paste without pressing Enter. If no tab is open yet, opens one, waits for `agy`'s TUI to
+     * enter alternate-screen mode, and then injects the payload (falling back to the clipboard
+     * if startup fails or times out).
      */
     fun sendSelectionToChat(formattedSelection: String) {
         val tab = findAntigravityTab()
         if (tab == null) {
-            CopyPasteManager.getInstance().setContents(StringSelection(formattedSelection))
-            if (triggerNewTerminalSession()) {
-                notify(
-                    title = "Opened Antigravity CLI",
-                    body = "Selection copied to clipboard — paste once agy is ready.",
-                    type = NotificationType.INFORMATION,
-                )
+            if (!triggerNewTerminalSession()) {
+                CopyPasteManager.getInstance().setContents(StringSelection(formattedSelection))
+                return
+            }
+            scope.launch {
+                injectAfterStartup(formattedSelection)
             }
             return
         }
@@ -258,6 +261,53 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
             return
         }
 
+        writeBracketedPaste(connector, formattedSelection)
+    }
+
+    private suspend fun injectAfterStartup(formattedSelection: String) {
+        val deadlineMs = System.currentTimeMillis() + COLD_START_TIMEOUT_MS
+        while (!project.isDisposed && System.currentTimeMillis() < deadlineMs) {
+            delay(COLD_START_POLL_MS)
+            var readyWidget: TerminalWidget? = null
+            ApplicationManager.getApplication().invokeAndWait {
+                if (project.isDisposed) return@invokeAndWait
+                val (_, content) = findAntigravityTab() ?: return@invokeAndWait
+                val widget = TerminalToolWindowManager.findWidgetByContent(content) ?: return@invokeAndWait
+                val connector = widget.ttyConnector ?: return@invokeAndWait
+                if (!connector.isConnected) return@invokeAndWait
+                val jedi = JBTerminalWidget.asJediTermWidget(widget) ?: return@invokeAndWait
+                val buffer = jedi.terminalTextBuffer
+                if (buffer.isUsingAlternateBuffer && buffer.screenLines.isNotBlank()) {
+                    readyWidget = widget
+                }
+            }
+            val widget = readyWidget ?: continue
+            // Give agy's TUI a brief moment after entering alternate buffer to finish enabling
+            // bracketed-paste input mode before writing the payload.
+            delay(COLD_START_SETTLE_MS)
+            val connector = widget.ttyConnector
+            if (connector == null || !connector.isConnected) {
+                fallbackToClipboard(
+                    formattedSelection,
+                    "Antigravity terminal is disconnected — selection copied to clipboard.",
+                )
+                return
+            }
+            writeBracketedPaste(connector, formattedSelection)
+            return
+        }
+        if (!project.isDisposed) {
+            fallbackToClipboard(
+                formattedSelection,
+                "Antigravity CLI took too long to start — selection copied to clipboard.",
+            )
+        }
+    }
+
+    private fun writeBracketedPaste(
+        connector: com.jediterm.terminal.TtyConnector,
+        formattedSelection: String,
+    ) {
         val payload = wrapBracketedPaste(formattedSelection)
         scope.launch {
             try {
@@ -1364,6 +1414,9 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         private const val TERMINAL_TOOL_WINDOW_ID: String = "Terminal"
         private const val BRACKETED_PASTE_START: String = "\u001B[200~"
         private const val BRACKETED_PASTE_END: String = "\u001B[201~"
+        private const val COLD_START_POLL_MS: Long = 150L
+        private const val COLD_START_SETTLE_MS: Long = 300L
+        private const val COLD_START_TIMEOUT_MS: Long = 15_000L
 
         /**
          * Sent as the `instructions` field on the MCP `initialize` response. Clients SHOULD

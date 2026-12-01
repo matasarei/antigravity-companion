@@ -24,8 +24,6 @@ import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.terminal.JBTerminalWidget
-import com.intellij.terminal.ui.TerminalWidget
 import com.intellij.ui.content.Content
 import dev.matasar.antigravity.bridge.StdioBridge
 import org.jetbrains.plugins.terminal.TerminalTabState
@@ -33,12 +31,14 @@ import org.jetbrains.plugins.terminal.TerminalToolWindowManager
 import dev.matasar.antigravity.settings.AntigravitySettings
 import dev.matasar.antigravity.terminal.TerminfoCompat
 import dev.matasar.antigravity.settings.AntigravitySettingsConfigurable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -111,6 +111,7 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
     // user clicks the toolbar, so the message reflects the actual failure mode (bind vs
     // script write vs whatever) instead of a hard-coded guess.
     @Volatile private var initFailureReason: String? = null
+    @Volatile private var pendingMcpConnection: CompletableDeferred<Unit>? = null
     private var lastSpawnTime: Long = 0
 
     init {
@@ -230,19 +231,22 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
 
     /**
      * Injects [formattedSelection] into the open Antigravity terminal tab via ANSI bracketed
-     * paste without pressing Enter. If no tab is open yet, opens one, waits for `agy`'s TUI to
-     * enter alternate-screen mode, and then injects the payload (falling back to the clipboard
-     * if startup fails or times out).
+     * paste without pressing Enter. If no tab is open yet, opens one, waits for `agy` to
+     * connect over MCP, and then injects the payload (falling back to the clipboard if startup
+     * fails or times out).
      */
     fun sendSelectionToChat(formattedSelection: String) {
         val tab = findAntigravityTab()
         if (tab == null) {
+            val mcpReady = CompletableDeferred<Unit>()
+            pendingMcpConnection = mcpReady
             if (!triggerNewTerminalSession()) {
+                pendingMcpConnection = null
                 CopyPasteManager.getInstance().setContents(StringSelection(formattedSelection))
                 return
             }
             scope.launch {
-                injectAfterStartup(formattedSelection)
+                injectAfterMcpReady(formattedSelection, mcpReady)
             }
             return
         }
@@ -264,67 +268,60 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         writeBracketedPaste(connector, formattedSelection)
     }
 
-    private suspend fun injectAfterStartup(formattedSelection: String) {
-        val deadlineMs = System.currentTimeMillis() + COLD_START_TIMEOUT_MS
-        var lastScreen: String? = null
-        var stablePolls = 0
-        while (!project.isDisposed && System.currentTimeMillis() < deadlineMs) {
-            delay(COLD_START_POLL_MS)
-            var currentScreen: String? = null
-            var candidateWidget: TerminalWidget? = null
+    private suspend fun injectAfterMcpReady(
+        formattedSelection: String,
+        mcpReady: CompletableDeferred<Unit>,
+    ) {
+        try {
+            val connected = withTimeoutOrNull(COLD_START_TIMEOUT_MS) {
+                mcpReady.await()
+                true
+            } ?: false
+
+            if (!connected) {
+                if (!project.isDisposed) {
+                    log.warn("Timed out waiting for MCP connection before cold-start paste")
+                    fallbackToClipboard(
+                        formattedSelection,
+                        "Antigravity CLI took too long to connect — selection copied to clipboard.",
+                    )
+                }
+                return
+            }
+
+            // MCP connects early during agy startup; give the TUI a moment to finish mounting
+            // its prompt input before writing bracketed paste.
+            delay(COLD_START_SETTLE_MS)
+            if (project.isDisposed) return
+
+            var connector: com.jediterm.terminal.TtyConnector? = null
             ApplicationManager.getApplication().invokeAndWait {
                 if (project.isDisposed) return@invokeAndWait
                 val (_, content) = findAntigravityTab() ?: return@invokeAndWait
-                val widget = TerminalToolWindowManager.findWidgetByContent(content) ?: return@invokeAndWait
-                val connector = widget.ttyConnector ?: return@invokeAndWait
-                if (!connector.isConnected) return@invokeAndWait
-                val jedi = JBTerminalWidget.asJediTermWidget(widget) ?: return@invokeAndWait
-                val buffer = jedi.terminalTextBuffer
-                if (buffer.isUsingAlternateBuffer) {
-                    val screen = buffer.screenLines
-                    if (screen.isNotBlank()) {
-                        currentScreen = screen
-                        candidateWidget = widget
-                    }
-                }
+                connector = TerminalToolWindowManager.findWidgetByContent(content)?.ttyConnector
             }
-            val screen = currentScreen
-            val widget = candidateWidget
-            if (screen == null || widget == null) {
-                lastScreen = null
-                stablePolls = 0
-                continue
-            }
-            if (screen == lastScreen) {
-                stablePolls++
-            } else {
-                lastScreen = screen
-                stablePolls = 0
-            }
-            val hasPromptHint = screen.contains("for shortcuts")
-            val isStable = (hasPromptHint && stablePolls >= 2) || stablePolls >= 6
-            if (!isStable) continue
-
-            // Give agy's TUI a brief moment after screen output stabilizes to ensure its input
-            // loop is ready for bracketed paste.
-            delay(COLD_START_SETTLE_MS)
-            val connector = widget.ttyConnector
-            if (connector == null || !connector.isConnected) {
+            val tty = connector
+            if (tty == null || !tty.isConnected) {
                 fallbackToClipboard(
                     formattedSelection,
-                    "Antigravity terminal is disconnected — selection copied to clipboard.",
+                    "Antigravity terminal is not ready — selection copied to clipboard.",
                 )
                 return
             }
-            log.info("Injecting selection after cold start (stablePolls=$stablePolls, hasPromptHint=$hasPromptHint)")
-            writeBracketedPaste(connector, formattedSelection)
-            return
-        }
-        if (!project.isDisposed) {
-            fallbackToClipboard(
-                formattedSelection,
-                "Antigravity CLI took too long to start — selection copied to clipboard.",
-            )
+            log.info("Injecting selection after MCP connection")
+            writeBracketedPaste(tty, formattedSelection)
+        } catch (t: Throwable) {
+            log.warn("Cold-start selection injection failed", t)
+            if (!project.isDisposed) {
+                fallbackToClipboard(
+                    formattedSelection,
+                    "Could not paste into Antigravity CLI — selection copied to clipboard.",
+                )
+            }
+        } finally {
+            if (pendingMcpConnection === mcpReady) {
+                pendingMcpConnection = null
+            }
         }
     }
 
@@ -698,9 +695,12 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
 
                 "ping" -> ok(JsonObject(emptyMap()))
 
-                "tools/list" -> ok(buildJsonObject {
-                    put("tools", JsonArray(toolDefinitions()))
-                })
+                "tools/list" -> {
+                    pendingMcpConnection?.complete(Unit)
+                    ok(buildJsonObject {
+                        put("tools", JsonArray(toolDefinitions()))
+                    })
+                }
 
                 "tools/call" -> {
                     val name = params["name"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -1438,8 +1438,7 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
         private const val TERMINAL_TOOL_WINDOW_ID: String = "Terminal"
         private const val BRACKETED_PASTE_START: String = "\u001B[200~"
         private const val BRACKETED_PASTE_END: String = "\u001B[201~"
-        private const val COLD_START_POLL_MS: Long = 150L
-        private const val COLD_START_SETTLE_MS: Long = 400L
+        private const val COLD_START_SETTLE_MS: Long = 1_000L
         private const val COLD_START_TIMEOUT_MS: Long = 20_000L
 
         /**

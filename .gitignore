@@ -27,5 +27,7 @@ out/
 # Claude Code per-project tooling settings
 .claude/
 
-# Task briefs / plans (gku)
+# Task briefs / plans and agent scratch state (gku)
 .tasks/
+.gku/
+.gemini/repo-profile.json

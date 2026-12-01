@@ -163,6 +163,7 @@ adding any of these, stop and re-read the principles below.
 
 | Command | What it does |
 | --- | --- |
+| `./gradlew test` | Runs JUnit unit tests |
 | `./gradlew buildPlugin` | Produces `build/distributions/antigravity-companion-<version>.zip` |
 | `./gradlew runIde` | Launches a sandbox IDE with the plugin pre-loaded — fastest dev loop |
 | `./gradlew verifyPlugin` | IntelliJ Plugin Verifier — static checks against the configured platform versions |

@@ -238,11 +238,23 @@ class AntigravityCompanionService(private val project: Project) : Disposable {
     fun sendSelectionToChat(formattedSelection: String) {
         val tab = findAntigravityTab()
         if (tab == null) {
+            val existing = pendingMcpConnection
+            if (existing != null) {
+                scope.launch {
+                    injectAfterMcpReady(formattedSelection, existing)
+                }
+                return
+            }
             val mcpReady = CompletableDeferred<Unit>()
             pendingMcpConnection = mcpReady
             if (!triggerNewTerminalSession()) {
-                pendingMcpConnection = null
-                CopyPasteManager.getInstance().setContents(StringSelection(formattedSelection))
+                if (pendingMcpConnection === mcpReady) {
+                    pendingMcpConnection = null
+                }
+                fallbackToClipboard(
+                    formattedSelection,
+                    "Could not launch Antigravity CLI — selection copied to clipboard.",
+                )
                 return
             }
             scope.launch {
